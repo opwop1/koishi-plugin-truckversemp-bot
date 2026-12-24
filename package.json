@@ -1,22 +1,36 @@
 {
   "name": "koishi-plugin-truckversemp-bot",
-  "description": "欧卡2 truckversemp 联机插件机器人插件",
-  "version": "0.0.1",
+  "description": "TruckverseMP 公共信息查询：玩家、定位、服务器、排行榜、VTC、活动与资讯",
+  "version": "1.0.1",
+  "contributors": [
+    "opwop <slhp1013@qq.com>"
+  ],
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",
+  "homepage": "https://github.com/opwop1/koishi-plugin-truckversemp-bot",
   "files": [
     "lib",
     "dist"
   ],
   "license": "MIT",
-  "scripts": {},
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --platform=node --target=node18 --format=cjs --outfile=lib/index.js --external:koishi --external:@koishijs/*",
+    "test": "tsx --test test/format.test.ts test/api.test.ts test/cards.test.ts test/mapTiles.test.ts test/plugin.test.ts"
+  },
   "keywords": [
     "chatbot",
     "koishi",
-    "plugin"
+    "plugin",
+    "ETS2",
+    "欧卡2",
+    "TruckverseMP"
   ],
-  "devDependencies": {},
+  "devDependencies": {
+    "esbuild": "^0.27.2",
+    "tsx": "^4.16.2",
+    "typescript": "^5.6.2"
+  },
   "peerDependencies": {
-    "koishi": "4.18.11"
+    "koishi": "^4.18.11"
   }
 }
