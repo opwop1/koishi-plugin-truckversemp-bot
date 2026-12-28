@@ -90,6 +90,13 @@ export function formatDistance(value: any) {
   return `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 1 })} km`
 }
 
+/** 接口历史里程字段单位是米，展示时换算为 km。 */
+export function formatMeters(value: any, digits = 1) {
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return '—'
+  const km = Number(value) / 1000
+  return `${km.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })} km`
+}
+
 export function formatMass(value: any) {
   if (value == null || value === '' || !Number.isFinite(Number(value))) return '—'
   return `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 1 })} t`

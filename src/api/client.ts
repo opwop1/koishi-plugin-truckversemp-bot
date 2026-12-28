@@ -4,6 +4,7 @@ import {
   Paged, RankingItem, RankingResponse, RecruitmentDetail, RecruitmentResponse, RulesPage,
   SearchResult, Server, SpringResponse, Stats, StreamsResponse, TeamResponse, UserProfile,
   TileMapInfo, VersionInfo, VtcDetail, VtcItem,
+  MileagePlayer, MileageRankingItem, PlayerHistoryPoint,
 } from './types'
 
 export class TvApiError extends Error {
@@ -26,11 +27,18 @@ interface CacheEntry {
   staleUntil: number
 }
 
+export const DEFAULT_EVM_API_BASE = 'https://evmapi.cxnnn.cn'
+
 const USER_AGENT = 'koishi-plugin-truckversemp-bot/1.0.0'
 const MAX_PAGES = 60
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+interface EvmRequestOptions {
+  ttl?: number
+  timeout?: number
 }
 
 function trimBase(raw: string) {
@@ -45,6 +53,7 @@ function toNumberOrNull(value: any): number | null {
 
 export class TvApiClient {
   readonly baseUrl: string
+  readonly evmBaseUrl: string
   private cache = new Map<string, CacheEntry>()
   private inflight = new Map<string, Promise<any>>()
   private imageCache = new Map<string, { data: string; expires: number }>()
@@ -54,8 +63,10 @@ export class TvApiClient {
     private timeout = 12000,
     private retries = 1,
     private logger?: Logger,
+    evmBaseUrl = DEFAULT_EVM_API_BASE,
   ) {
     this.baseUrl = trimBase(baseUrl)
+    this.evmBaseUrl = trimBase(evmBaseUrl) || DEFAULT_EVM_API_BASE
   }
 
   private buildUrl(path: string, params?: Record<string, any>) {
@@ -69,7 +80,7 @@ export class TvApiClient {
     return url.toString()
   }
 
-  private async requestRaw<T>(url: string): Promise<T> {
+  private async requestRaw<T>(url: string, timeout = this.timeout): Promise<T> {
     let lastError: any
     const attempts = Math.max(0, this.retries) + 1
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -80,7 +91,7 @@ export class TvApiClient {
             Accept: 'application/json',
             'User-Agent': USER_AGENT,
           },
-          signal: AbortSignal.timeout(this.timeout),
+          signal: AbortSignal.timeout(timeout),
         })
         if (!res.ok) {
           let detail = ''
@@ -130,11 +141,29 @@ export class TvApiClient {
     throw lastError || new TvApiError('请求上游失败', 'NETWORK')
   }
 
+  private async evmCached<T>(path: string, params: Record<string, any>, ttl: number, timeout = this.timeout): Promise<T> {
+    const target = new URL(this.evmBaseUrl + path)
+    for (const [key, value] of Object.entries(params)) {
+      if (value == null || value === '') continue
+      target.searchParams.set(key, String(value))
+    }
+    return this.cachedUrl<T>(target.toString(), ttl, timeout)
+  }
+
+  private async evmData<T>(path: string, params: Record<string, any>, opts: EvmRequestOptions = {}): Promise<T> {
+    const body = await this.evmCached<any>(path, params, opts.ttl ?? 60_000, opts.timeout ?? this.timeout)
+    if (!body || typeof body !== 'object') throw new TvApiError('历史数据接口返回为空', 'BAD_RESPONSE')
+    if (body.code != null && Number(body.code) !== 200) {
+      throw new TvApiError(String(body.msg || `接口错误 ${body.code}`), Number(body.code) === 10001 ? 'NOT_FOUND' : 'API_ERROR')
+    }
+    return body.data as T
+  }
+
   private async cached<T>(path: string, params: Record<string, any> | undefined, ttl: number): Promise<T> {
     return this.cachedUrl<T>(this.buildUrl(path, params), ttl)
   }
 
-  private async cachedUrl<T>(url: string, ttl: number): Promise<T> {
+  private async cachedUrl<T>(url: string, ttl: number, timeout = this.timeout): Promise<T> {
     const now = Date.now()
     const hit = this.cache.get(url)
     if (hit && hit.expires > now) return hit.data
@@ -142,7 +171,7 @@ export class TvApiClient {
     if (running) return running
     const job = (async () => {
       try {
-        const data = await this.requestRaw<T>(url)
+        const data = await this.requestRaw<T>(url, timeout)
         this.cache.set(url, { data, expires: now + ttl, staleUntil: now + ttl * 6 })
         return data
       } catch (error) {
@@ -363,5 +392,56 @@ export class TvApiClient {
     } catch {
       return ''
     }
+  }
+
+  async getMileageRanking(rankingType: 1 | 2, rankingCount = 100): Promise<MileageRankingItem[]> {
+    const count = Math.max(1, Math.min(500, Math.round(Number(rankingCount) || 100)))
+    const data = await this.evmData<MileageRankingItem[]>(
+      '/truckversemp/mileageRanking',
+      { rankingType, rankingCount: count },
+      { ttl: 60_000, timeout: Math.max(this.timeout, 20_000) },
+    )
+    return Array.isArray(data) ? data : []
+  }
+
+  async getPlayerMileage(options: {
+    accountId?: number | string
+    playerName?: string
+    rankingType: 1 | 2
+  }): Promise<MileagePlayer | null> {
+    const params: Record<string, any> = { rankingType: options.rankingType }
+    if (options.accountId != null && options.accountId !== '') params.accountId = options.accountId
+    if (options.playerName) params.playerName = options.playerName
+    if (!params.accountId && !params.playerName) return null
+    const data = await this.evmData<MileagePlayer | null>(
+      '/truckversemp/playerMileage',
+      params,
+      { ttl: 60_000, timeout: Math.max(this.timeout, 20_000) },
+    )
+    return data && typeof data === 'object' ? data : null
+  }
+
+  async getPlayerHistory(options: {
+    accountId?: number | string
+    playerName?: string
+    serverCode?: string
+    startTime?: string
+    endTime?: string
+    limit?: number
+  }): Promise<PlayerHistoryPoint[]> {
+    const params: Record<string, any> = {}
+    if (options.accountId != null && options.accountId !== '') params.accountId = options.accountId
+    if (options.playerName) params.playerName = options.playerName
+    if (options.serverCode) params.serverCode = options.serverCode
+    if (options.startTime) params.startTime = options.startTime
+    if (options.endTime) params.endTime = options.endTime
+    if (options.limit != null) params.limit = options.limit
+    if (!params.accountId && !params.playerName) return []
+    const data = await this.evmData<PlayerHistoryPoint[]>(
+      '/truckversemp/playerHistory',
+      params,
+      { ttl: 60_000, timeout: Math.max(this.timeout, 30_000) },
+    )
+    return Array.isArray(data) ? data : []
   }
 }

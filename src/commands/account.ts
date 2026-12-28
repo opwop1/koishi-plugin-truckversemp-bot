@@ -1,7 +1,10 @@
 import { Context } from 'koishi'
 import { Config } from '../config'
 import { TvApiClient } from '../api/client'
-import { getDatabase, getBinding, removeBinding, saveBinding } from '../database'
+import {
+  addBinding, getDatabase, getDefaultBinding, listBindings,
+  removeAllBindings, removeBindingAt, setDefaultBindingAt,
+} from '../database'
 import { displayRole, normalizeId } from '../util/format'
 import { bindCard, menuCard, MenuSection } from '../render/cards'
 import { deliver } from '../render/deliver'
@@ -11,9 +14,10 @@ export const MENU_SECTIONS: MenuSection[] = [
   {
     title: '账号',
     items: [
-      ['绑定tv <用户ID>', '绑定 TruckverseMP 用户'],
-      ['我的绑定tv', '查看当前绑定'],
-      ['解绑tv', '解除绑定'],
+      ['绑定tv <用户ID>', '添加 TruckverseMP 用户绑定（可绑定多个）'],
+      ['我的绑定tv', '查看当前绑定（★ 为默认绑定）'],
+      ['设为默认tv <序号>', '把某个绑定设为默认'],
+      ['解绑tv [序号|all]', '删除某个绑定；all 删除全部'],
     ],
   },
   {
@@ -26,6 +30,9 @@ export const MENU_SECTIONS: MenuSection[] = [
       ['搜索tv <关键词>', '搜索全站注册用户与 VTC'],
       ['对比tv <A> <B>', '两位玩家数据对照'],
       ['运输tv [用户ID] [页码]', '最近运输记录'],
+      ['足迹tv [用户ID] [范围]', '行驶足迹地图：今日 / 昨日 / 近七日 / 近一月 / 近一年'],
+      ['今日里程排行tv [用户ID]', '今日里程排行榜'],
+      ['总里程排行tv [用户ID]', '总里程排行榜'],
       ['封禁tv [用户ID]', '公开封禁记录'],
     ],
   },
@@ -74,25 +81,39 @@ function menuText() {
     for (const [cmd, desc] of section.items) lines.push(`${cmd} — ${desc}`)
   }
   lines.push('━━━━━━━━━━━━━━━━')
-  lines.push('所有指令以 tv 结尾；省略 ID 时使用绑定。')
+  lines.push('所有指令以 tv 结尾；省略 ID 时使用绑定，多个绑定时会列出序号供选择。')
+  lines.push('回复序号可多选（如 1,3），回复 all 最多查询前 5 个绑定。')
   lines.push('加 -i 输出图片，加 -t 强制文字。首次使用请先「绑定tv 用户ID」。')
   lines.push('看本菜单请发送「菜单tv」。')
   return lines.join('\n')
 }
 
-function bindText(user: any, boundId: number, updated: boolean) {
+function bindText(user: any, boundId: number, total: number, isDefault: boolean) {
   const totals = user.totals || {}
   const lines = [
-    `${updated ? '绑定已更新' : '绑定成功'} · ${user.name || `用户 #${boundId}`}`,
+    `绑定成功 · ${user.name || `用户 #${boundId}`}`,
     '━━━━━━━━━━━━━━━━',
     `用户 ID：${boundId}`,
     `昵称：${user.name || '—'}`,
     `身份：${displayRole(user)}`,
     `VTC：${user.vtc ? `${user.vtc.tag ? `[${user.vtc.tag}] ` : ''}${user.vtc.name}` : '未加入'}`,
     `累计运输：${totals.deliveries ?? '—'} 次 · ${totals.distance_km ?? '—'} km`,
-    '以后可直接发送「查询tv」「定位tv」等指令。',
+    `当前已绑定 ${total} 个编号${isDefault ? '，此编号为默认绑定' : ''}。`,
+    '以后可直接发送「查询tv」「定位tv」等指令；多个绑定时会询问查哪个。',
   ]
   return lines.join('\n')
+}
+
+function bindingListText(rows: any[]) {
+  const defaultRow = getDefaultBinding(rows)
+  return rows.map((row, i) => {
+    const star = defaultRow && defaultRow.id === row.id ? '★ ' : '   '
+    return `${star}${i + 1}. ${row.tvUserName || '未知'} (#${row.tvUserId})`
+  }).join('\n')
+}
+
+function bindingListHint() {
+  return '★ 为默认绑定（排行榜等默认使用）；「设为默认tv 序号」切换，「解绑tv 序号」删除。\n查询时回复序号可多选（如 1,3），回复 all 最多查询前 5 个绑定。'
 }
 
 export function applyAccount(ctx: Context, config: Config, _api: TvApiClient) {
@@ -122,7 +143,7 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
   const tz = config.timezone
 
   withOutputOptions(ctx.command('绑定tv <userId:string>', '绑定 TruckverseMP 用户 ID'))
-    .usage('示例：绑定tv 21')
+    .usage('示例：绑定tv 21；同一个平台身份可以绑定多个用户 ID')
     .action(async ({ session, options }: any, userId: string) => {
       if (!session) return
       if (!getDatabase(ctx)) return USAGE.db
@@ -135,24 +156,41 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
         return apiErrorText(e, `绑定失败：没有找到 ID 为 ${id} 的用户，请检查 ID。`)
       }
       if (!user?.id) return `绑定失败：没有找到 ID 为 ${id} 的用户，请检查 ID。`
-      let result: { updated: boolean } | null
+      let result: Awaited<ReturnType<typeof addBinding>>
       try {
-        result = await saveBinding(ctx, session, id, user.name || `用户 #${id}`)
+        result = await addBinding(ctx, session, id, user.name || `用户 #${id}`)
       } catch {
         return '绑定保存失败，请检查数据库服务是否正常。'
       }
       if (!result) return USAGE.db
+      if (result.exists) {
+        const text = [
+          `该编号已在绑定列表中：${user.name || `用户 #${id}`} (#${id})${result.isDefault ? '（当前默认绑定）' : ''}`,
+          `当前共 ${result.total} 个绑定，无需重复绑定。发送「我的绑定tv」查看全部。`,
+        ].join('\n')
+        return deliver(ctx, config, session, {
+          kind: 'bind',
+          options: options as any,
+          text,
+          image: undefined,
+          buttons: [[
+            btn('我的绑定tv', '我的绑定tv', true),
+            btn('查询tv', '查询tv'),
+            btn('菜单tv', '菜单tv'),
+          ]],
+        })
+      }
       return deliver(ctx, config, session, {
         kind: 'bind',
         options: options as any,
-        text: bindText(user, id, result.updated),
-        image: () => bindCard(user, id, result.updated ? 'updated' : 'linked', tz),
-        caption: `绑定tv · ${user.name || '用户'} (#${id})`,
+        text: bindText(user, id, result.total, result.isDefault),
+        image: () => bindCard(user, id, 'linked', tz),
+        caption: `绑定tv · ${user.name || '用户'} (#${id}) · 共 ${result.total} 个绑定`,
         buttons: [[
           btn('查询tv', '查询tv', true),
-          btn('定位tv', '定位tv'),
           btn('我的绑定tv', '我的绑定tv'),
-          btn('解绑tv', '解绑tv'),
+          btn('定位tv', '定位tv'),
+          btn('菜单tv', '菜单tv'),
         ]],
       })
     })
@@ -161,29 +199,29 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
     .action(async ({ session, options }: any) => {
       if (!session) return
       if (!getDatabase(ctx)) return USAGE.db
-      const binding = await getBinding(ctx, session)
-      if (!binding) return USAGE.noBinding
+      const rows = await listBindings(ctx, session)
+      if (!rows.length) return USAGE.noBinding
+      const binding = getDefaultBinding(rows)!
       const pseudoUser: any = { id: binding.tvUserId, name: binding.tvUserName, vtc: null }
       let displayUser: any = pseudoUser
       try {
         displayUser = await api.getUser(Number(binding.tvUserId))
       } catch {}
       const text = [
-        '我的 TruckverseMP 绑定',
+        `我的 TruckverseMP 绑定（共 ${rows.length} 个）`,
         '━━━━━━━━━━━━━━━━',
-        `用户 ID：${binding.tvUserId}`,
-        `昵称：${binding.tvUserName || '—'}`,
-        `绑定时间：${binding.boundAt ? new Date(binding.boundAt).toLocaleString('zh-CN', { timeZone: tz, hour12: false }) : '—'}`,
-        '发送「查询tv」查看资料，发送「解绑tv」解除绑定。',
+        bindingListText(rows),
+        bindingListHint(),
       ].join('\n')
       return deliver(ctx, config, session, {
         kind: 'bind',
         options: options as any,
         text,
         image: () => bindCard(displayUser, Number(binding.tvUserId), 'current', tz),
-        caption: `我的绑定tv · ${binding.tvUserName || '用户'} (#${binding.tvUserId})`,
+        caption: `我的绑定tv · 共 ${rows.length} 个，默认：${binding.tvUserName || '用户'} (#${binding.tvUserId})`,
         buttons: [[
           btn('查询tv', '查询tv', true),
+          btn('绑定tv', '绑定tv'),
           btn('定位tv', '定位tv'),
           btn('解绑tv', '解绑tv'),
           btn('菜单tv', '菜单tv'),
@@ -191,23 +229,123 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
       })
     })
 
-  withOutputOptions(ctx.command('解绑tv', '解除 TruckverseMP 用户绑定'))
-    .action(async ({ session, options }: any) => {
+  withOutputOptions(ctx.command('设为默认tv <index:string>', '设置默认 TruckverseMP 绑定'))
+    .usage('示例：设为默认tv 2（序号见「我的绑定tv」）')
+    .action(async ({ session, options }: any, indexArg: string) => {
       if (!session) return
       if (!getDatabase(ctx)) return USAGE.db
-      let removed = false
-      try {
-        removed = await removeBinding(ctx, session)
-      } catch {
-        return '解绑失败，请检查数据库服务是否正常。'
+      const rows = await listBindings(ctx, session)
+      if (!rows.length) return USAGE.noBinding
+      const index = parseInt(String(indexArg || '').trim(), 10)
+      if (!Number.isFinite(index) || index < 1) {
+        return `请输入要设为默认的序号（1–${rows.length}），例如：设为默认tv 1。`
       }
-      const text = removed ? '已解除 TruckverseMP 绑定。' : '你还没有绑定，无需解绑。'
+      let result: Awaited<ReturnType<typeof setDefaultBindingAt>>
+      try {
+        result = await setDefaultBindingAt(ctx, session, index)
+      } catch {
+        return '设置默认绑定失败，请检查数据库服务是否正常。'
+      }
+      if (!result.row) return `序号无效，可用范围 1–${result.total}（序号见「我的绑定tv」）。`
+      const label = `${result.row.tvUserName || '未知'} (#${result.row.tvUserId})`
+      const text = result.changed
+        ? `已将 ${label} 设为默认绑定。`
+        : `${label} 已经是默认绑定。`
       return deliver(ctx, config, session, {
         kind: 'bind',
         options: options as any,
         text,
         image: undefined,
-        buttons: [[btn('绑定tv', '绑定tv', true), btn('菜单tv', '菜单tv')]],
+        buttons: [[
+          btn('我的绑定tv', '我的绑定tv', true),
+          btn('查询tv', '查询tv'),
+          btn('菜单tv', '菜单tv'),
+        ]],
+      })
+    })
+
+  withOutputOptions(ctx.command('解绑tv [index:string]', '解除 TruckverseMP 用户绑定'))
+    .usage('示例：解绑tv 2（删除序号对应的绑定）；解绑tv all（删除全部）')
+    .action(async ({ session, options }: any, indexArg?: string) => {
+      if (!session) return
+      if (!getDatabase(ctx)) return USAGE.db
+      let rows: any[]
+      try {
+        rows = await listBindings(ctx, session)
+      } catch {
+        return '读取绑定失败，请检查数据库服务是否正常。'
+      }
+      if (!rows.length) return '你还没有绑定，无需解绑。'
+      const raw = String(indexArg == null ? '' : indexArg).trim()
+      if (!raw) {
+        if (rows.length === 1) {
+          try {
+            await removeAllBindings(ctx, session)
+          } catch {
+            return '解绑失败，请检查数据库服务是否正常。'
+          }
+          return deliver(ctx, config, session, {
+            kind: 'bind',
+            options: options as any,
+            text: '已解除 TruckverseMP 绑定。',
+            image: undefined,
+            buttons: [[btn('绑定tv', '绑定tv', true), btn('菜单tv', '菜单tv')]],
+          })
+        }
+        const text = [
+          `你绑定了 ${rows.length} 个编号：`,
+          bindingListText(rows),
+          '请发送「解绑tv 序号」删除其中一个，或发送「解绑tv all」删除全部。',
+        ].join('\n')
+        return deliver(ctx, config, session, {
+          kind: 'bind',
+          options: options as any,
+          text,
+          image: undefined,
+          buttons: [[btn('我的绑定tv', '我的绑定tv', true), btn('菜单tv', '菜单tv')]],
+        })
+      }
+      if (/^(all|全部)$/i.test(raw)) {
+        let removed = 0
+        try {
+          removed = await removeAllBindings(ctx, session)
+        } catch {
+          return '解绑失败，请检查数据库服务是否正常。'
+        }
+        return deliver(ctx, config, session, {
+          kind: 'bind',
+          options: options as any,
+          text: `已删除全部 ${removed} 个绑定。`,
+          image: undefined,
+          buttons: [[btn('绑定tv', '绑定tv', true), btn('菜单tv', '菜单tv')]],
+        })
+      }
+      const index = parseInt(raw, 10)
+      if (!Number.isFinite(index) || index < 1 || index > rows.length) {
+        return `序号无效，可用范围 1–${rows.length}（序号见「我的绑定tv」）。`
+      }
+      let result: Awaited<ReturnType<typeof removeBindingAt>>
+      try {
+        result = await removeBindingAt(ctx, session, index)
+      } catch {
+        return '解绑失败，请检查数据库服务是否正常。'
+      }
+      if (!result.removed) return `序号无效，可用范围 1–${rows.length}（序号见「我的绑定tv」）。`
+      const target = rows[index - 1]
+      const lines = [`已解绑 ${index}. ${target.tvUserName || '未知'} (#${target.tvUserId})`]
+      if (result.promoted) {
+        lines.push(`默认绑定已自动切换到 ${result.promoted.tvUserName || '未知'} (#${result.promoted.tvUserId})`)
+      }
+      return deliver(ctx, config, session, {
+        kind: 'bind',
+        options: options as any,
+        text: lines.join('\n'),
+        image: undefined,
+        buttons: [[
+          btn('我的绑定tv', '我的绑定tv', true),
+          btn('绑定tv', '绑定tv'),
+          btn('菜单tv', '菜单tv'),
+        ]],
       })
     })
 }

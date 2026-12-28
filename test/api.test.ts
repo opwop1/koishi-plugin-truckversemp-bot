@@ -141,3 +141,85 @@ test('relative images are fetched as data URIs and non-images are rejected', asy
     assert.equal(await client.getImage(''), '')
   })
 })
+
+test('EVM mileage ranking and player history endpoints are queried and unwrapped', async () => {
+  const seen: string[] = []
+  await withServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost')
+    seen.push(url.pathname + url.search)
+    if (url.pathname === '/truckversemp/mileageRanking') {
+      json(res, {
+        code: 200,
+        msg: 'ok',
+        data: [{
+          accountId: '214',
+          playerName: 'Minako、Aino',
+          serverCode: 'TV',
+          distance: '90132',
+          ranking: 1,
+        }],
+      })
+      return
+    }
+    if (url.pathname === '/truckversemp/playerMileage') {
+      json(res, {
+        code: 200,
+        msg: 'ok',
+        data: { accountId: '214', playerName: 'Minako、Aino', serverCode: 'TV', distance: '90132', ranking: 1 },
+      })
+      return
+    }
+    if (url.pathname === '/truckversemp/playerHistory') {
+      json(res, {
+        code: 200,
+        msg: 'ok',
+        data: [{
+          accountId: '214',
+          playerName: 'Minako、Aino',
+          serverCode: 'TV',
+          axisX: 14120,
+          axisZ: 3560,
+          heading: 0.061,
+          distance: 11,
+          updateTime: '2026-12-24 16:29:52',
+        }],
+      })
+      return
+    }
+    json(res, { error: 'not found' }, 404)
+  }, async (base) => {
+    const client = new TvApiClient(base, 2000, 0, undefined, base)
+    const ranking = await client.getMileageRanking(2, 5)
+    assert.equal(ranking[0].playerName, 'Minako、Aino')
+    assert.ok(seen[0].includes('rankingType=2'))
+    assert.ok(seen[0].includes('rankingCount=5'))
+
+    const me = await client.getPlayerMileage({ accountId: 214, rankingType: 2 })
+    assert.equal(me?.ranking, 1)
+    assert.ok(seen[1].includes('accountId=214'))
+    assert.ok(seen[1].includes('rankingType=2'))
+
+    const history = await client.getPlayerHistory({
+      accountId: 214,
+      startTime: '2026-12-24 00:00:00',
+      endTime: '2026-12-24 23:59:59',
+      limit: 1000,
+    })
+    assert.equal(history[0].axisX, 14120)
+    assert.ok(seen[2].includes('accountId=214'))
+    assert.ok(seen[2].includes('startTime=2026-12-24+00%3A00%3A00'))
+    assert.ok(seen[2].includes('limit=1000'))
+  })
+})
+
+test('EVM non-200 business codes become API errors', async () => {
+  await withServer((req, res) => {
+    json(res, { code: 10001, msg: '玩家不存在', data: null })
+  }, async (base) => {
+    const client = new TvApiClient(base, 2000, 0, undefined, base)
+    await assert.rejects(
+      () => client.getPlayerHistory({ accountId: 999 }),
+      (error: any) => error instanceof TvApiError && error.code === 'NOT_FOUND',
+    )
+  })
+})

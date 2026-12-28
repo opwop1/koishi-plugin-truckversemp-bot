@@ -2,14 +2,16 @@ import {
   Announcement, EventDetail, EventItem, HistoryPoint, KbItem, NewsDetail, NewsItem,
   RankingItem, RecruitmentDetail, RecruitmentItem, SearchResult, Server, SpringResponse,
   Stats, StreamItem, TeamPosition, TeamResponse, UserProfile, VersionInfo, VtcDetail, VtcItem,
+  MileagePlayer, MileageRankingItem,
 } from '../api/types'
 import {
   displayHonor, displayRole,
   formatBanValue, formatDate, formatDateTime, formatDateTimeShort, formatDistance,
   formatDuration, formatMass, formatNum, levelLabel, statusLabel, truncate,
+  formatMeters,
 } from '../util/format'
 import { escapeHtml as esc, markdownToSafeHtml } from '../util/text'
-import type { NearestCity, PositionMapView } from '../util/mapTiles'
+import type { NearestCity, PositionMapView, TrackMapView } from '../util/mapTiles'
 import {
   emptyHtml, kvHtml, meterHtml, metricsHtml, pillHtml, pillsHtml, renderSheet, sectionHtml,
 } from './html'
@@ -1157,6 +1159,128 @@ export function serverHistoryCard(
     stamp: `PEAK ${max}`,
     stampTone: 'warn',
     record: `HISTORY ${code}`,
+    body,
+    timeZone,
+  })
+}
+
+export interface FootprintCardOptions {
+  id: number
+  name: string
+  rangeLabel: string
+  mileageMeters: number
+  totalKm?: number
+  validCount: number
+  firstTime?: number
+  lastTime?: number
+  servers: string[]
+  map: TrackMapView | null
+  mapUnavailable?: boolean
+  avatar?: string
+}
+
+function trackPolyline(segment: Array<{ x: number; y: number }>) {
+  return segment.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ')
+}
+
+export function footprintCard(view: FootprintCardOptions, timeZone: string): string {
+  const mapView = view.map
+  const mapHtml = mapView && mapView.tiles?.length
+    ? `<div class="map-panel">
+      ${mapView.tiles.map((tile) => `<img class="map-tile" src="${esc(tile.src)}" style="left:${tile.left.toFixed(1)}px;top:${tile.top.toFixed(1)}px;width:${tile.size}px;height:${tile.size}px" alt="">`).join('')}
+      <svg class="track-svg" width="${mapView.width}" height="${mapView.height}" viewBox="0 0 ${mapView.width} ${mapView.height}" role="img" aria-label="行驶轨迹">
+        ${mapView.segments.filter((segment) => segment.length > 1).map((segment) => `<polyline points="${trackPolyline(segment)}" fill="none" stroke="#0E7490" stroke-opacity=".38" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="${trackPolyline(segment)}" fill="none" stroke="#22D3EE" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}
+        ${(() => {
+          const nonEmpty = mapView.segments.filter((segment) => segment.length)
+          if (!nonEmpty.length) return ''
+          const start = nonEmpty[0][0]
+          const endSegment = nonEmpty[nonEmpty.length - 1]
+          const end = endSegment[endSegment.length - 1]
+          return `<circle cx="${start.x.toFixed(1)}" cy="${start.y.toFixed(1)}" r="5" fill="#22C55E" stroke="#F5EFE3" stroke-width="2"/><circle cx="${end.x.toFixed(1)}" cy="${end.y.toFixed(1)}" r="5" fill="#F59E0B" stroke="#F5EFE3" stroke-width="2"/>`
+        })()}
+      </svg>
+      <div class="map-overlay">FOOTPRINT · ZOOM ${esc(mapView.zoom)}</div>
+    </div>`
+    : view.mapUnavailable
+      ? `<div class="notice">地图暂不可用，仅显示足迹统计。</div>`
+      : ''
+  const totalText = view.totalKm != null && Number.isFinite(Number(view.totalKm))
+    ? formatDistance(view.totalKm)
+    : '—'
+  const avatarHtml = view.avatar
+    ? `<img class="avatar" src="${esc(view.avatar)}" alt="">`
+    : `<div class="avatar ph">${esc((view.name || '?').slice(0, 1))}</div>`
+  const body = `
+  <div class="profile-head">${avatarHtml}<div style="min-width:0"><div class="profile-name">${esc(view.name || `用户 #${view.id}`)}</div><div class="profile-sub">用户 ID #${esc(view.id)} · ${esc(view.rangeLabel)}足迹</div></div></div>
+  ${mapHtml}
+  ${metricsHtml([
+    { value: formatMeters(view.mileageMeters), label: `${view.rangeLabel}里程` },
+    { value: totalText, label: '累计总里程' },
+    { value: formatNum(view.validCount), label: '有效轨迹点' },
+    { value: String(view.servers.length || '—'), label: '服务器数' },
+  ])}
+  ${sectionHtml('轨迹信息', `<div class="grid2">${kvHtml([
+    { label: '时间范围', value: `${formatDateTime(view.firstTime, timeZone)} → ${formatDateTime(view.lastTime, timeZone)}` },
+    { label: '服务器', value: view.servers.join(' · ') || '—' },
+    { label: '区间里程', value: formatMeters(view.mileageMeters) },
+    { label: '累计里程', value: totalText },
+  ])}</div>`)}
+  `
+  return renderSheet({
+    eyebrow: 'DRIVER LOG',
+    title: `${view.rangeLabel}足迹 · ${view.name || `用户 #${view.id}`}`,
+    subtitle: `TruckverseMP 行驶轨迹 · 用户 #${view.id}`,
+    stamp: `${view.rangeLabel.toUpperCase()} LOG`,
+    stampTone: 'warn',
+    record: `TRACK ${view.id}`,
+    body,
+    timeZone,
+  })
+}
+
+export interface MileageRankingCardOptions {
+  rankingType: 1 | 2
+  items: MileageRankingItem[]
+  target?: MileagePlayer | null
+  targetLabel?: string
+  page?: number
+  pageCount?: number
+  timeZone: string
+}
+
+export function mileageRankingCard(opts: MileageRankingCardOptions, timeZone: string): string {
+  const typeText = opts.rankingType === 2 ? '今日' : '总里程'
+  const list = Array.isArray(opts.items) ? opts.items : []
+  const target = opts.target
+  const targetInList = !!target && list.some((item) =>
+    String(item.accountId) === String(target.accountId)
+    && Number(item.ranking) === Number(target.ranking))
+  const rows = list.slice(0, 10).map((item, index) => {
+    const isTarget = !!target && String(item.accountId) === String(target.accountId)
+      && Number(item.ranking) === Number(target.ranking)
+    return `<tr style="${isTarget ? 'background:rgba(184,92,30,.10)' : ''}"><td class="rank${index < 3 ? ' top' : ''}">#${esc(item.ranking)}</td><td><span class="strong">${esc(item.playerName || '—')}</span>${isTarget ? ' <span class="pill warn">我</span>' : ''}<div class="small muted">账号 #${esc(item.accountId)}</div></td><td>${esc(item.serverCode || '—')}</td><td class="mono">${esc(formatMeters(item.distance))}</td></tr>`
+  }).join('')
+  const targetHtml = target
+    ? `<div class="notice ${targetInList ? 'ok' : ''}">${esc(opts.targetLabel || '你的排名')}：第 ${esc(target.ranking)} 名 · ${esc(formatMeters(target.distance))}${targetInList ? '' : '（未出现在当前展示范围）'}</div>`
+    : ''
+  const body = `
+  ${metricsHtml([
+    { value: String(target?.ranking ?? '—'), label: '我的名次' },
+    { value: target ? formatMeters(target.distance) : '—', label: '我的里程' },
+    { value: list.length ? formatMeters(list[0].distance) : '—', label: '榜首里程' },
+    { value: formatNum(list.length), label: '榜单人数' },
+  ])}
+  ${sectionHtml(`${typeText}里程榜`, `<table><colgroup><col style="width:14%"><col style="width:42%"><col style="width:14%"><col style="width:30%"></colgroup><thead><tr><th>名次</th><th>玩家</th><th>服务器</th><th>里程</th></tr></thead><tbody>${rows || `<tr><td colspan="4"><div class="empty">暂无数据</div></td></tr>`}</tbody></table>`, '前 10 名')}
+  ${targetHtml}
+  <div class="notice">数据来源：TruckverseMP 里程统计接口。</div>
+  `
+  return renderSheet({
+    eyebrow: 'MILEAGE BOARD',
+    title: `${typeText}里程排行`,
+    subtitle: `TruckverseMP 玩家里程榜 · 第 ${opts.page || 1} / ${opts.pageCount || 1} 页`,
+    stamp: opts.rankingType === 2 ? 'TODAY' : 'ALL TIME',
+    stampTone: 'warn',
+    record: `MILEAGE ${opts.rankingType}`,
     body,
     timeZone,
   })

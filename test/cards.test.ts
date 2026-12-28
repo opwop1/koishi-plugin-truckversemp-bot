@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eventListCard, newsCard, playerCard, rulesCard, vtcListCard } from '../src/render/cards'
+import {
+  eventListCard, footprintCard, mileageRankingCard, newsCard, playerCard, rulesCard, vtcListCard,
+} from '../src/render/cards'
 import { renderSheet } from '../src/render/html'
 
 test('player card escapes all upstream text', () => {
@@ -66,6 +68,51 @@ test('rules card renders upstream markdown safely', () => {
   assert.ok(html.includes('<strong>重点</strong>'))
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
   assert.ok(!html.includes('<script>'))
+})
+
+test('footprint card draws track lines and escapes player / tile text', () => {
+  const html = footprintCard({
+    id: 21,
+    name: '<script>name</script>',
+    rangeLabel: '今日',
+    mileageMeters: 1234,
+    totalKm: 500,
+    validCount: 2,
+    firstTime: 1798020000,
+    lastTime: 1798020030,
+    servers: ['<b>TV</b>'],
+    avatar: '<img src=x>',
+    map: {
+      zoom: 7,
+      width: 850,
+      height: 420,
+      tiles: [{ src: 'https://example.com/tile.png?a="x"', left: 0, top: 0, size: 512 }],
+      segments: [[{ x: 10, y: 20 }, { x: 100, y: 200 }]],
+    },
+  }, 'Asia/Shanghai')
+  assert.ok(html.includes('<polyline points="10.0,20.0 100.0,200.0"'))
+  assert.ok(!html.includes('<script>name</script>'))
+  assert.ok(!html.includes('<b>TV</b>'))
+  assert.ok(!html.includes('<img src=x>'))
+  assert.ok(html.includes('1.2 km'))
+})
+
+test('mileage ranking card highlights target and escapes names', () => {
+  const html = mileageRankingCard({
+    rankingType: 2,
+    items: [
+      { accountId: '1', playerName: '<script>a</script>', serverCode: 'TV', distance: '128430', ranking: 1 },
+      { accountId: '2', playerName: '玩家二', serverCode: 'TV', distance: '68000', ranking: 2 },
+    ],
+    target: { accountId: '2', playerName: '玩家二', serverCode: 'TV', distance: '68000', ranking: 2 },
+    targetLabel: '我的排名',
+    timeZone: 'Asia/Shanghai',
+  }, 'Asia/Shanghai')
+  assert.ok(html.includes('今日里程排行'))
+  assert.ok(html.includes('128.4 km'))
+  assert.ok(html.includes('我的排名'))
+  assert.ok(html.includes('第 2 名'))
+  assert.ok(!html.includes('<script>a</script>'))
 })
 
 test('community contributor is only shown for patron users', () => {

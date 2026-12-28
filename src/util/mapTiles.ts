@@ -78,6 +78,29 @@ export interface PositionMapView {
   tiles: Array<{ src: string; left: number; top: number; size: number }>
 }
 
+export interface TrackMapPlan {
+  zoom: number
+  width: number
+  height: number
+  tileSize: number
+  totalPx: number
+  left: number
+  top: number
+  x1: number
+  x2: number
+  y1: number
+  y2: number
+  tiles: MapPlanTile[]
+}
+
+export interface TrackMapView {
+  zoom: number
+  width: number
+  height: number
+  tiles: Array<{ src: string; left: number; top: number; size: number }>
+  segments: Array<Array<{ x: number; y: number }>>
+}
+
 function finite(value: any, fallback: number) {
   const n = Number(value)
   return Number.isFinite(n) ? n : fallback
@@ -199,5 +222,106 @@ export async function loadPositionMapView(
     markerY: plan.markerY,
     rotation: plan.rotation,
     tiles,
+  }
+}
+
+/**
+ * 为整条行驶轨迹选择缩放级别与裁剪窗口。与定位图共用同一套坐标换算：
+ *   世界 X 增大 = 屏幕向右；世界 Z 增大 = 屏幕向下。
+ * 返回按当前视图换算后的轨迹点，可直接画 SVG 折线。
+ */
+export function planTrackMap(
+  info: TileMapInfo,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  width = MAP_VIEW_WIDTH,
+  height = MAP_VIEW_HEIGHT,
+  baseUrl = '',
+  requestedZoom?: number,
+): TrackMapPlan {
+  const x1 = finite(info.x1, 0)
+  const x2 = finite(info.x2, 1)
+  const y1 = finite(info.y1, 0)
+  const y2 = finite(info.y2, 1)
+  if (x2 <= x1 || y2 <= y1) throw new Error('TileMapInfo 坐标范围无效')
+  const tileSize = Math.max(1, finite(info.tileSize, 512))
+  const minZoom = Math.max(0, Math.floor(finite(info.minZoom, 0)))
+  const maxZoom = Math.max(minZoom, Math.floor(finite(info.maxZoom, 8)))
+  const spanX = Math.max(0, Number(bounds.maxX) - Number(bounds.minX))
+  const spanY = Math.max(0, Number(bounds.maxY) - Number(bounds.minY))
+  if (![spanX, spanY].every(Number.isFinite)) throw new Error('轨迹范围无效')
+
+  const paddingW = width * 0.86
+  const paddingH = height * 0.76
+  const requested = requestedZoom == null ? maxZoom : clamp(Math.round(finite(requestedZoom, maxZoom)), minZoom, maxZoom)
+  let zoom = minZoom
+  for (let z = requested; z >= minZoom; z--) {
+    const total = Math.pow(2, z) * tileSize
+    const sx = (spanX / (x2 - x1)) * total
+    const sy = (spanY / (y2 - y1)) * total
+    zoom = z
+    if (sx <= paddingW && sy <= paddingH && total >= Math.max(width, height)) break
+  }
+  const totalPx = Math.pow(2, zoom) * tileSize
+  const centerX = ((Number(bounds.minX) + Number(bounds.maxX)) / 2 - x1) / (x2 - x1) * totalPx
+  const centerY = ((Number(bounds.minY) + Number(bounds.maxY)) / 2 - y1) / (y2 - y1) * totalPx
+  const left = clamp(centerX - width / 2, 0, Math.max(0, totalPx - width))
+  const top = clamp(centerY - height / 2, 0, Math.max(0, totalPx - height))
+  const tilesX = Math.max(1, Math.ceil(width / tileSize) + 1)
+  const tilesY = Math.max(1, Math.ceil(height / tileSize) + 1)
+  const firstX = Math.floor(left / tileSize)
+  const firstY = Math.floor(top / tileSize)
+  const maxIndex = Math.pow(2, zoom) - 1
+  const tiles: MapPlanTile[] = []
+  for (let i = 0; i < tilesX; i++) {
+    for (let j = 0; j < tilesY; j++) {
+      const tx = firstX + i
+      const ty = firstY + j
+      if (tx < 0 || ty < 0 || tx > maxIndex || ty > maxIndex) continue
+      tiles.push({
+        tx,
+        ty,
+        left: tx * tileSize - left,
+        top: ty * tileSize - top,
+        size: tileSize,
+        url: `${baseUrl}Tiles/${zoom}/${tx}/${ty}.png`,
+      })
+    }
+  }
+  return { zoom, width, height, tileSize, totalPx, left, top, x1, x2, y1, y2, tiles }
+}
+
+export function projectTrackPoint(plan: TrackMapPlan, x: number, y: number) {
+  const totalPx = plan.totalPx
+  const px = ((Number(x) - plan.x1) / (plan.x2 - plan.x1)) * totalPx - plan.left
+  const py = ((Number(y) - plan.y1) / (plan.y2 - plan.y1)) * totalPx - plan.top
+  return { x: px, y: py }
+}
+
+export async function loadTrackMapView(
+  api: TvApiClient,
+  config: Config,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null,
+  segments: Array<Array<{ x: number; y: number }>>,
+): Promise<TrackMapView | null> {
+  const mapConfig = config.map
+  if (!mapConfig || mapConfig.enabled === false || !bounds) return null
+  const base = normalizeTileBase(mapConfig.tileBaseUrl)
+  if (!base) return null
+  const info = await api.getTileMapInfo(base)
+  const plan = planTrackMap(info, bounds, MAP_VIEW_WIDTH, MAP_VIEW_HEIGHT, base, mapConfig.zoom)
+  const loaded = await Promise.all(plan.tiles.map(async (tile) => ({
+    src: await api.getImage(tile.url),
+    left: tile.left,
+    top: tile.top,
+    size: tile.size,
+  })))
+  const tiles = loaded.filter((tile) => tile.src)
+  if (!tiles.length) return null
+  return {
+    zoom: plan.zoom,
+    width: plan.width,
+    height: plan.height,
+    tiles,
+    segments: segments.map((segment) => segment.map((point) => projectTrackPoint(plan, point.x, point.y))),
   }
 }

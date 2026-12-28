@@ -1,5 +1,5 @@
-import { Announcement, EventDetail, EventItem, HistoryPoint, KbItem, NewsDetail, NewsItem, RankingItem, RecruitmentDetail, RecruitmentItem, SearchResult, Server, SpringResponse, Stats, StreamItem, TeamPosition, TeamResponse, UserProfile, VersionInfo, VtcDetail, VtcItem } from '../api/types';
-import type { NearestCity, PositionMapView } from '../util/mapTiles';
+import { Announcement, EventDetail, EventItem, HistoryPoint, KbItem, NewsDetail, NewsItem, RankingItem, RecruitmentDetail, RecruitmentItem, SearchResult, Server, SpringResponse, Stats, StreamItem, TeamPosition, TeamResponse, UserProfile, VersionInfo, VtcDetail, VtcItem, MileagePlayer, MileageRankingItem } from '../api/types';
+import type { NearestCity, PositionMapView, TrackMapView } from '../util/mapTiles';
 export interface MenuSection {
     title: string;
     items: Array<[string, string]>;
@@ -110,3 +110,28 @@ export declare function vtcMembersCard(vtc: VtcItem | VtcDetail, rows: VtcMember
 export declare function eventDetailCard(event: EventDetail, chunk: string, page: number, pageCount: number, banner: string, timeZone: string): string;
 export declare function recruitmentDetailCard(item: RecruitmentDetail, chunk: string, page: number, pageCount: number, timeZone: string): string;
 export declare function serverHistoryCard(server: Server | null | undefined, code: string, rawPoints: HistoryPoint[], hours: number, timeZone: string): string;
+export interface FootprintCardOptions {
+    id: number;
+    name: string;
+    rangeLabel: string;
+    mileageMeters: number;
+    totalKm?: number;
+    validCount: number;
+    firstTime?: number;
+    lastTime?: number;
+    servers: string[];
+    map: TrackMapView | null;
+    mapUnavailable?: boolean;
+    avatar?: string;
+}
+export declare function footprintCard(view: FootprintCardOptions, timeZone: string): string;
+export interface MileageRankingCardOptions {
+    rankingType: 1 | 2;
+    items: MileageRankingItem[];
+    target?: MileagePlayer | null;
+    targetLabel?: string;
+    page?: number;
+    pageCount?: number;
+    timeZone: string;
+}
+export declare function mileageRankingCard(opts: MileageRankingCardOptions, timeZone: string): string;

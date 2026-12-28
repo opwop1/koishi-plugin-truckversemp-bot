@@ -5,6 +5,8 @@ export declare function formatDateTimeShort(ts: number | undefined | null, timeZ
 export declare function formatClock(ts: number | undefined | null, timeZone: string): string;
 export declare function formatNum(value: any, digits?: number): string;
 export declare function formatDistance(value: any): string;
+/** 接口历史里程字段单位是米，展示时换算为 km。 */
+export declare function formatMeters(value: any, digits?: number): string;
 export declare function formatMass(value: any): string;
 export declare function formatDuration(seconds: any): string;
 export declare function formatHeading(radians: any): string;

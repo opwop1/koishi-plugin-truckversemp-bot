@@ -127,6 +127,7 @@ tr:last-child td{border-bottom:0}
 .map-panel{position:relative;width:100%;height:420px;overflow:hidden;background:#171D21;border:1px solid #252B30;margin-top:16px;box-shadow:inset 0 0 0 1px rgba(245,239,227,.06)}
 .map-tile{position:absolute;max-width:none;display:block;pointer-events:none;user-select:none;image-rendering:auto}
 .map-panel::after{content:"";position:absolute;inset:0;z-index:4;pointer-events:none;box-shadow:inset 0 0 38px 8px rgba(10,13,15,.55)}
+.track-svg{position:absolute;left:0;top:0;z-index:5;pointer-events:none;overflow:visible;filter:drop-shadow(0 2px 3px rgba(0,0,0,.55))}
 .map-marker{position:absolute;width:0;height:0;z-index:7}
 .map-arrow{position:absolute;left:-21px;top:-21px;width:42px;height:42px;transform-origin:50% 50%;filter:drop-shadow(0 2px 3px rgba(0,0,0,.65))}
 .map-dot{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#F5EFE3;border:2px solid #B85C1E;box-sizing:border-box}

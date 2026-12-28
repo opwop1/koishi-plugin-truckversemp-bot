@@ -463,3 +463,30 @@ export interface MapCity {
   Country?: string
   LocalizedNames?: Record<string, string>
 }
+
+export interface MileageRankingItem {
+  accountId: string
+  playerName: string
+  serverCode?: string
+  distance: string
+  ranking: number
+}
+
+export interface MileagePlayer {
+  accountId: string
+  playerName: string
+  serverCode?: string
+  distance: string
+  ranking: number
+}
+
+export interface PlayerHistoryPoint {
+  accountId: string
+  playerName: string
+  serverCode: string
+  axisX: number
+  axisZ: number
+  heading: number
+  distance: number
+  updateTime: string
+}

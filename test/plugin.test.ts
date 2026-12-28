@@ -50,6 +50,33 @@ async function withApi(
     if (url.pathname === '/api/users/21') return send(USER)
     if (url.pathname === '/api/stats') return send(STATS)
     if (url.pathname === '/api/users/999') return send({ error: { message: 'not found' } }, 404)
+    if (url.pathname === '/truckversemp/mileageRanking') {
+      return send({
+        code: 200,
+        msg: 'ok',
+        data: [
+          { accountId: '21', playerName: '测试玩家', serverCode: 'TV', distance: '128430', ranking: 1 },
+          { accountId: '22', playerName: '玩家二', serverCode: 'TV', distance: '68000', ranking: 2 },
+        ],
+      })
+    }
+    if (url.pathname === '/truckversemp/playerMileage') {
+      return send({
+        code: 200,
+        msg: 'ok',
+        data: { accountId: '21', playerName: '测试玩家', serverCode: 'TV', distance: '128430', ranking: 1 },
+      })
+    }
+    if (url.pathname === '/truckversemp/playerHistory') {
+      return send({
+        code: 200,
+        msg: 'ok',
+        data: [
+          { accountId: '21', playerName: '测试玩家', serverCode: 'TV', axisX: 853.4, axisZ: 5416.1, heading: 1, distance: 0, updateTime: '2026-12-24 12:00:00' },
+          { accountId: '21', playerName: '测试玩家', serverCode: 'TV', axisX: 900, axisZ: 5500, heading: 1, distance: 1200, updateTime: '2026-12-24 12:00:20' },
+        ],
+      })
+    }
     return send({ error: 'not found' }, 404)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -71,6 +98,7 @@ function makeConfig(baseUrl: string, overrides: Partial<Config> = {}): Config {
     rulesPageChars: 700,
     timezone: 'Asia/Shanghai',
     showAvatars: false,
+    evmApiBase: 'http://127.0.0.1:1',
     map: { enabled: true, tileBaseUrl: 'https://ets_tiles.114512.xyz/20260903/ets/', zoom: 7 },
     qqOfficial: { markdown: true, buttons: true, inlineImage: true },
     output: { ...DEFAULT_OUTPUT, ...Object.fromEntries(OUTPUT_KEYS.map((k) => [k, 'text'])) } as any,
@@ -123,7 +151,7 @@ test('all commands use the tv suffix and there is no 帮助tv', async () => {
     const names = app.$commander._commandList.map((cmd) => cmd.name)
     for (const name of [
       '菜单tv', '绑定tv', '我的绑定tv', '解绑tv', '查询tv', '定位tv', '在线tv', '找玩家tv',
-      '对比tv', '运输tv', '封禁tv', '服务器tv', '统计tv', '版本tv', '排行tv', '车队tv',
+      '对比tv', '运输tv', '足迹tv', '今日里程排行tv', '总里程排行tv', '封禁tv', '服务器tv', '统计tv', '版本tv', '排行tv', '车队tv',
       '车队查询tv', '活动tv', '公告tv', '新闻tv', '规则tv', '团队tv', '招募tv', '主播tv', '新春tv',
       '搜索tv', '服务器历史tv', '车队成员tv', '活动详情tv', '新闻详情tv',
       '知识库tv', '知识库查询tv', '招募详情tv',
@@ -204,6 +232,24 @@ test('QQ official Markdown / buttons can be configured', async () => {
       assert.ok(!String(result).includes('## '))
       await app.stop().catch(() => {})
     }
+  })
+})
+
+test('footprint and mileage ranking commands render text output', async () => {
+  await withApi(async (base) => {
+    const { app, run } = await createApp(makeConfig(base, { evmApiBase: base }))
+    const ranking = await run(onebot, '今日里程排行tv')
+    assert.equal(typeof ranking, 'string')
+    assert.ok(ranking.includes('今日里程排行'))
+    assert.ok(ranking.includes('测试玩家'))
+    assert.ok(ranking.includes('128.4 km'))
+
+    const footprint = await run(onebot, '足迹tv', ['21', '今日'])
+    assert.equal(typeof footprint, 'string')
+    assert.ok(footprint.includes('今日足迹'))
+    assert.ok(footprint.includes('测试玩家'))
+    assert.ok(footprint.includes('1.2 km'))
+    await app.stop().catch(() => {})
   })
 })
 

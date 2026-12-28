@@ -13,5 +13,5 @@ export declare const usage: string;
  * - 不 @：允许触发
  * 只作用于本插件注册的指令，不影响其他插件。
  */
-export declare function shouldIgnoreOneBotMention(ctx: Context, session: Session, ownCommands: Set<string>): boolean;
+export declare function shouldIgnoreOneBotMention(ctx: Context, session: Session): boolean;
 export declare function apply(ctx: Context, config: Config): void;

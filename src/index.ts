@@ -8,6 +8,8 @@ import { applyPlatform } from './commands/platform'
 import { applyVtc } from './commands/vtc'
 import { applyContent } from './commands/content'
 import { applyExtended } from './commands/extended'
+import { applyMileage } from './commands/mileage'
+import { registerBindingPicker } from './util/bindingPicker'
 
 export { Config }
 
@@ -20,13 +22,15 @@ export const inject = {
 export const usage = `
 TruckverseMP 公共信息查询插件。所有指令以 **tv** 结尾，例如：\`菜单tv\`、\`查询tv 21\`。
 
-- 首次使用：\`绑定tv 用户ID\`；绑定后查询类指令可省略 ID。
+- 首次使用：\`绑定tv 用户ID\`；可绑定多个 ID，绑定后查询类指令可省略 ID，多个绑定时回复序号选择，回复 all 单次最多查询 5 个。
+- 行驶足迹：\`足迹tv [用户ID] [今日|昨日|近七日|近一月|近一年]\`；今日 / 总里程榜：\`今日里程排行tv\`、\`总里程排行tv\`。
 - 除 \`定位tv\` 固定仅图片输出外，列表与详情默认输出由「输出设置」逐项配置，也可在指令后加 \`-i\`（图片）或 \`-t\`（文字）临时覆盖。
 - 文本和图片共用同一套查询、筛选与分页逻辑；未启用 puppeteer 或渲染失败时会自动回退为文字。
 - OneBot 与 QQ 官方适配器均可使用；QQ 官方可在配置项中开启 Markdown、快捷按钮和图片内嵌上传。
 `.trim()
 
 const ONEBOT_PLATFORM = 'onebot'
+const OWNER_MARK = Symbol.for('tvmp.command.owner')
 
 function addAtId(ids: Set<string>, value: unknown) {
   if (value === undefined || value === null || value === '') return
@@ -75,13 +79,13 @@ function hasPlainAt(session: Session): boolean {
   return sources.some((source) => /^\s*(?:@|<at\b)/i.test(String(source || '')))
 }
 
-function isOwnCommand(ctx: Context, session: Session, ownCommands: Set<string>): boolean {
+function isOwnCommand(ctx: Context, session: Session): boolean {
   const content = String((session.stripped as any)?.content ?? session.content ?? '').trim()
   const name = content.split(/[\s\u3000]/, 1)[0]
   if (!name) return false
   try {
     const command = (ctx as any).$commander?.get(name)
-    return !!command && ownCommands.has(command.name)
+    return !!command && !!(command as any).ctx?.[OWNER_MARK]
   } catch {
     return false
   }
@@ -94,13 +98,9 @@ function isOwnCommand(ctx: Context, session: Session, ownCommands: Set<string>):
  * - 不 @：允许触发
  * 只作用于本插件注册的指令，不影响其他插件。
  */
-export function shouldIgnoreOneBotMention(
-  ctx: Context,
-  session: Session,
-  ownCommands: Set<string>,
-): boolean {
+export function shouldIgnoreOneBotMention(ctx: Context, session: Session): boolean {
   if (session.platform !== ONEBOT_PLATFORM || !session.guildId) return false
-  if (!isOwnCommand(ctx, session, ownCommands)) return false
+  if (!isOwnCommand(ctx, session)) return false
 
   const selfId = String(session.selfId || (session as any).bot?.selfId || '')
   const ids = getMentionIds(session)
@@ -118,31 +118,24 @@ export function shouldIgnoreOneBotMention(
 
 export function apply(ctx: Context, config: Config) {
   const logger = ctx.logger('tvmp')
-  const api = new TvApiClient(config.apiBase, config.apiTimeout, config.apiRetries, logger)
+  const api = new TvApiClient(config.apiBase, config.apiTimeout, config.apiRetries, logger, config.evmApiBase)
   setupBindingModel(ctx)
 
-  // 记录本插件注册的指令，后续 OneBot @ 过滤只作用于这些指令。
-  const ownCommands = new Set<string>()
-  const originalCommand = ctx.command
-  ctx.command = ((def: any, ...args: any[]) => {
-    const command = originalCommand.call(ctx, def, ...args)
-    ownCommands.add(command.name)
-    return command
-  }) as typeof ctx.command
-  try {
-    applyAccount(ctx, config, api)
-    applyBind(ctx, config, api)
-    applyPlayer(ctx, config, api)
-    applyPlatform(ctx, config, api)
-    applyVtc(ctx, config, api)
-    applyContent(ctx, config, api)
-    applyExtended(ctx, config, api)
-  } finally {
-    ctx.command = originalCommand
-  }
+  // 只给本插件作用域打标记，后续 OneBot @ 过滤据此区分本插件指令与其他插件指令。
+  ;(ctx as any)[OWNER_MARK] = true
+  registerBindingPicker(ctx)
+
+  applyAccount(ctx, config, api)
+  applyBind(ctx, config, api)
+  applyPlayer(ctx, config, api)
+  applyMileage(ctx, config, api)
+  applyPlatform(ctx, config, api)
+  applyVtc(ctx, config, api)
+  applyContent(ctx, config, api)
+  applyExtended(ctx, config, api)
 
   ctx.middleware((session, next) => {
-    if (shouldIgnoreOneBotMention(ctx, session, ownCommands)) return
+    if (shouldIgnoreOneBotMention(ctx, session)) return
     return next()
   }, true)
 

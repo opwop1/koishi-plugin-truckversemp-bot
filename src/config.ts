@@ -2,7 +2,7 @@ import { Schema } from 'koishi'
 
 export const OUTPUT_KEYS = [
   'menu', 'bind', 'query', 'position', 'online', 'find',
-  'search',
+  'search', 'footprint', 'mileageRanking',
   'server', 'stats', 'version', 'ranking', 'vtc', 'vtcQuery',
   'vtcMembers', 'event', 'eventDetail', 'announcement', 'news', 'newsDetail',
   'kb', 'kbDetail', 'rules', 'team', 'recruitment', 'recruitmentDetail',
@@ -20,6 +20,8 @@ export const DEFAULT_OUTPUT: Record<OutputKey, OutputMode> = {
   online: 'text',
   find: 'text',
   search: 'image',
+  footprint: 'image',
+  mileageRanking: 'image',
   server: 'image',
   stats: 'image',
   version: 'image',
@@ -63,6 +65,7 @@ export interface Config {
   rulesPageChars: number
   timezone: string
   showAvatars: boolean
+  evmApiBase: string
   map: {
     enabled: boolean
     tileBaseUrl: string
@@ -106,6 +109,9 @@ export const Config: Schema<Config> = Schema.object({
   showAvatars: Schema.boolean()
     .default(true)
     .description('图片卡片中是否加载玩家头像；没有头像或加载失败时使用官方默认图标'),
+  evmApiBase: Schema.string()
+    .default('https://evmapi.cxnnn.cn')
+    .description('EDA 第三方数据接口地址（用于足迹、里程排行等 TruckverseMP 历史数据）'),
   map: Schema.object({
     enabled: Schema.boolean()
       .default(true)
@@ -138,6 +144,8 @@ export const Config: Schema<Config> = Schema.object({
     online: mode('online', '在线tv'),
     find: mode('find', '找玩家tv'),
     search: mode('search', '搜索tv'),
+    footprint: mode('footprint', '足迹tv'),
+    mileageRanking: mode('mileageRanking', '里程排行tv'),
     server: mode('server', '服务器tv'),
     stats: mode('stats', '统计tv'),
     version: mode('version', '版本tv'),

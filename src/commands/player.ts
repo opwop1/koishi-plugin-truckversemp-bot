@@ -7,7 +7,7 @@ import { PlayerTableRow, PositionView, banCard, compareCard, deliveryCard, playe
 import { deliver } from '../render/deliver'
 import { findNearestCity, loadPositionMapView, NearestCity, PositionMapView } from '../util/mapTiles'
 import {
-  apiErrorText, btn, imageExpected, paginate, pagerText, resolveTarget, withOutputOptions,
+  apiErrorText, btn, deliverTargets, imageExpected, paginate, pagerText, resolveTargets, withOutputOptions,
 } from './helpers'
 
 function playerText(user: any, tz: string) {
@@ -134,130 +134,134 @@ export function applyPlayer(ctx: Context, config: Config, api: TvApiClient) {
     .usage('示例：查询tv 21；已绑定时可省略 ID：查询tv')
     .action(async ({ session, options }: any, userId?: string) => {
       if (!session) return
-      const target = await resolveTarget(ctx, session, userId)
+      const target = await resolveTargets(ctx, session, userId)
       if (target.error) return target.error
-      const id = target.id!
-      let user: any
-      try {
-        user = await api.getUser(id)
-      } catch (e) {
-        return apiErrorText(e, `没有找到用户 #${id}，请检查 ID 是否正确。`)
-      }
-      if (!user?.id) return `没有找到用户 #${id}，请检查 ID 是否正确。`
-      const wantsImage = imageExpected(config, options, 'query')
-      let avatar = ''
-      let badgeIcons: string[] = []
-      if (wantsImage) {
-        const badges = Array.isArray(user.badges) ? user.badges.slice(0, 8) : []
-        const [avatarData, icons] = await Promise.all([
-          (async () => {
-            if (!config.showAvatars) return ''
-            const primary = user.avatar ? await api.getImage(user.avatar) : ''
-            return primary || await api.getImage('/truckverse-icon.png')
-          })(),
-          Promise.all(badges.map((badge: any) => badge.icon ? api.getImage(badge.icon) : Promise.resolve(''))),
-        ])
-        avatar = avatarData
-        badgeIcons = icons
-      }
-      return deliver(ctx, config, session, {
-        kind: 'query',
-        options,
-        text: playerText(user, tz),
-        image: () => playerCard(user, tz, avatar, badgeIcons),
-        caption: `查询tv · ${user.name || '用户'} (#${id})`,
-        buttons: [[
-          btn('定位tv', `定位tv ${id}`, true),
-          btn('运输tv', `运输tv ${id}`),
-          btn('封禁tv', `封禁tv ${id}`),
-          btn('刷新', `查询tv ${id}`),
-          btn('菜单tv', '菜单tv'),
-        ]],
+      if (!target.ids?.length) return
+      return await deliverTargets(session, target.ids, async (id) => {
+        let user: any
+        try {
+          user = await api.getUser(id)
+        } catch (e) {
+          return apiErrorText(e, `没有找到用户 #${id}，请检查 ID 是否正确。`)
+        }
+        if (!user?.id) return `没有找到用户 #${id}，请检查 ID 是否正确。`
+        const wantsImage = imageExpected(config, options, 'query')
+        let avatar = ''
+        let badgeIcons: string[] = []
+        if (wantsImage) {
+          const badges = Array.isArray(user.badges) ? user.badges.slice(0, 8) : []
+          const [avatarData, icons] = await Promise.all([
+            (async () => {
+              if (!config.showAvatars) return ''
+              const primary = user.avatar ? await api.getImage(user.avatar) : ''
+              return primary || await api.getImage('/truckverse-icon.png')
+            })(),
+            Promise.all(badges.map((badge: any) => badge.icon ? api.getImage(badge.icon) : Promise.resolve(''))),
+          ])
+          avatar = avatarData
+          badgeIcons = icons
+        }
+        return deliver(ctx, config, session, {
+          kind: 'query',
+          options,
+          text: playerText(user, tz),
+          image: () => playerCard(user, tz, avatar, badgeIcons),
+          caption: `查询tv · ${user.name || '用户'} (#${id})`,
+          buttons: [[
+            btn('定位tv', `定位tv ${id}`, true),
+            btn('运输tv', `运输tv ${id}`),
+            btn('封禁tv', `封禁tv ${id}`),
+            btn('刷新', `查询tv ${id}`),
+            btn('菜单tv', '菜单tv'),
+          ]],
+        })
       })
     })
 
   ctx.command('定位tv [userId:string]', '查询玩家实时位置（仅图片输出）')
     .action(async ({ session }: any, userId?: string) => {
       if (!session) return
-      const target = await resolveTarget(ctx, session, userId)
+      const target = await resolveTargets(ctx, session, userId)
       if (target.error) return target.error
-      const id = target.id!
-      let map: any
-      let user: any
-      try {
-        const [m, u] = await Promise.all([api.getMap(), api.getUser(id)])
-        map = m
-        user = u
-      } catch (e) {
-        return apiErrorText(e, `定位失败：没有找到用户 #${id}。`)
-      }
-      if (!user?.id) return `没有找到用户 #${id}，请检查 ID 是否正确。`
-      let found: { server: any; player: MapPlayer } | null = null
-      for (const server of map?.servers || []) {
-        const player = (server.players || []).find((p: any) => Number(p.account) === id)
-        if (player) {
-          found = { server, player }
-          break
+      if (!target.ids?.length) return
+      return await deliverTargets(session, target.ids, async (id) => {
+        let map: any
+        let user: any
+        try {
+          const [m, u] = await Promise.all([api.getMap(), api.getUser(id)])
+          map = m
+          user = u
+        } catch (e) {
+          return apiErrorText(e, `定位失败：没有找到用户 #${id}。`)
         }
-      }
-      let mapView: PositionMapView | null = null
-      let city: NearestCity | null = null
-      const wantsMap = !!found && config.map?.enabled !== false
-      if (found) {
-        const tileBase = config.map?.tileBaseUrl
-        const [loadedMap, cities] = await Promise.all([
-          wantsMap
-            ? loadPositionMapView(api, config, found.player.x, found.player.z, found.player.heading)
-              .catch((error: any) => {
-                ctx.logger('tvmp').warn('定位地图瓦片加载失败：%s', error?.message || error)
-                return null
-              })
-            : Promise.resolve(null),
-          tileBase
-            ? api.getMapCities(tileBase).catch((error: any) => {
-                ctx.logger('tvmp').warn('定位城市数据加载失败：%s', error?.message || error)
-                return []
-              })
-            : Promise.resolve([]),
-        ])
-        mapView = loadedMap
-        city = findNearestCity(cities, found.player.x, found.player.z)
-      }
-      const view: PositionView = found
-        ? {
-            id,
-            name: found.player.name || user.name,
-            online: true,
-            serverCode: found.server.code,
-            serverName: found.server.name,
-            speed: found.player.speed,
-            heading: found.player.heading,
-            x: found.player.x,
-            z: found.player.z,
-            snapshot: map.t,
-            lastSeen: user.last_seen,
-            map: mapView,
-            mapUnavailable: wantsMap && !mapView,
-            city,
+        if (!user?.id) return `没有找到用户 #${id}，请检查 ID 是否正确。`
+        let found: { server: any; player: MapPlayer } | null = null
+        for (const server of map?.servers || []) {
+          const player = (server.players || []).find((p: any) => Number(p.account) === id)
+          if (player) {
+            found = { server, player }
+            break
           }
-        : { id, name: user.name, online: false, snapshot: map?.t, lastSeen: user.last_seen }
-      const result = await deliver(ctx, config, session, {
-        kind: 'position',
-        imageOnly: true,
-        text: '',
-        image: () => positionCard(view, tz),
-        caption: `定位tv · ${view.name || '用户'} (#${id})${city ? ` · ${city.name}` : ''}`,
-        buttons: [[
-          btn('查询tv', `查询tv ${id}`, true),
-          btn('在线tv', '在线tv'),
-          btn('刷新', `定位tv ${id}`),
-          btn('菜单tv', '菜单tv'),
-        ]],
+        }
+        let mapView: PositionMapView | null = null
+        let city: NearestCity | null = null
+        const wantsMap = !!found && config.map?.enabled !== false
+        if (found) {
+          const tileBase = config.map?.tileBaseUrl
+          const [loadedMap, cities] = await Promise.all([
+            wantsMap
+              ? loadPositionMapView(api, config, found.player.x, found.player.z, found.player.heading)
+                .catch((error: any) => {
+                  ctx.logger('tvmp').warn('定位地图瓦片加载失败：%s', error?.message || error)
+                  return null
+                })
+              : Promise.resolve(null),
+            tileBase
+              ? api.getMapCities(tileBase).catch((error: any) => {
+                  ctx.logger('tvmp').warn('定位城市数据加载失败：%s', error?.message || error)
+                  return []
+                })
+              : Promise.resolve([]),
+          ])
+          mapView = loadedMap
+          city = findNearestCity(cities, found.player.x, found.player.z)
+        }
+        const view: PositionView = found
+          ? {
+              id,
+              name: found.player.name || user.name,
+              online: true,
+              serverCode: found.server.code,
+              serverName: found.server.name,
+              speed: found.player.speed,
+              heading: found.player.heading,
+              x: found.player.x,
+              z: found.player.z,
+              snapshot: map.t,
+              lastSeen: user.last_seen,
+              map: mapView,
+              mapUnavailable: wantsMap && !mapView,
+              city,
+            }
+          : { id, name: user.name, online: false, snapshot: map?.t, lastSeen: user.last_seen }
+        const result = await deliver(ctx, config, session, {
+          kind: 'position',
+          imageOnly: true,
+          text: '',
+          image: () => positionCard(view, tz),
+          caption: `定位tv · ${view.name || '用户'} (#${id})${city ? ` · ${city.name}` : ''}`,
+          buttons: [[
+            btn('查询tv', `查询tv ${id}`, true),
+            btn('在线tv', '在线tv'),
+            btn('刷新', `定位tv ${id}`),
+            btn('菜单tv', '菜单tv'),
+          ]],
+        })
+        if (result === false) {
+          return '定位tv 仅支持图片输出，但图片渲染失败。请确认已启用 puppeteer 服务，并查看插件日志。'
+        }
+        return result
       })
-      if (result === false) {
-        return '定位tv 仅支持图片输出，但图片渲染失败。请确认已启用 puppeteer 服务，并查看插件日志。'
-      }
-      return result
     })
 
   withOutputOptions(ctx.command('在线tv [server:string] [page:string]', '查看当前在线玩家'))
@@ -418,71 +422,75 @@ export function applyPlayer(ctx: Context, config: Config, api: TvApiClient) {
     .usage('示例：运输tv 21；运输tv 21 2')
     .action(async ({ session, options }: any, userId?: string, pageArg?: string) => {
       if (!session) return
-      const target = await resolveTarget(ctx, session, userId)
+      const target = await resolveTargets(ctx, session, userId)
       if (target.error) return target.error
-      const id = target.id!
-      let user: any
-      try {
-        user = await api.getUser(id)
-      } catch (e) {
-        return apiErrorText(e, `没有找到用户 #${id}。`)
-      }
-      const all = Array.isArray(user?.deliveries) ? user.deliveries : []
-      if (!all.length) {
-        return `${user.name || `用户 #${id}`} 当前没有公开的最近运输记录。`
-      }
-      const slice = paginate(all, pageArg, config.pageSize)
-      if (slice.error) return slice.error
-      const lines = [
-        `运输记录 · ${user.name || `用户 #${id}`}`,
-        '━━━━━━━━━━━━━━━━',
-        `用户 ID：#${id}`,
-        `最近运输：共 ${all.length} 条`,
-        pagerText(slice.page, slice.pageCount, slice.total, '条'),
-        '【最近运输】',
-      ]
-      slice.items.forEach((d: any, i: number) => {
-        lines.push(`${String(slice.offset + i + 1).padStart(2, '0')}. ${formatDateTime(d.at, tz)} · ${d.cargo || '货物'}`)
-        lines.push(`    ${d.src || '?'} → ${d.dst || '?'} · ${formatDistance(d.distance_km)} · 收入 ${formatNum(d.revenue)} · ${formatMass(d.mass_t)} · ${d.server || '—'}`)
-      })
-      return deliver(ctx, config, session, {
-        kind: 'delivery',
-        options,
-        text: lines.join('\n'),
-        image: () => deliveryCard(user, slice.items, slice.page, slice.pageCount, slice.total, slice.pageSize, tz),
-        caption: `运输tv · ${user.name || '用户'} (#${id}) 第 ${slice.page}/${slice.pageCount} 页`,
-        buttons: [[
-          btn('查询tv', `查询tv ${id}`, true),
-          btn('刷新', `运输tv ${id} ${slice.page}`),
-          ...(slice.page < slice.pageCount ? [btn('下一页', `运输tv ${id} ${slice.page + 1}`)] : []),
-          btn('菜单tv', '菜单tv'),
-        ]],
+      if (!target.ids?.length) return
+      return await deliverTargets(session, target.ids, async (id) => {
+        let user: any
+        try {
+          user = await api.getUser(id)
+        } catch (e) {
+          return apiErrorText(e, `没有找到用户 #${id}。`)
+        }
+        const all = Array.isArray(user?.deliveries) ? user.deliveries : []
+        if (!all.length) {
+          return `${user.name || `用户 #${id}`} 当前没有公开的最近运输记录。`
+        }
+        const slice = paginate(all, pageArg, config.pageSize)
+        if (slice.error) return slice.error
+        const lines = [
+          `运输记录 · ${user.name || `用户 #${id}`}`,
+          '━━━━━━━━━━━━━━━━',
+          `用户 ID：#${id}`,
+          `最近运输：共 ${all.length} 条`,
+          pagerText(slice.page, slice.pageCount, slice.total, '条'),
+          '【最近运输】',
+        ]
+        slice.items.forEach((d: any, i: number) => {
+          lines.push(`${String(slice.offset + i + 1).padStart(2, '0')}. ${formatDateTime(d.at, tz)} · ${d.cargo || '货物'}`)
+          lines.push(`    ${d.src || '?'} → ${d.dst || '?'} · ${formatDistance(d.distance_km)} · 收入 ${formatNum(d.revenue)} · ${formatMass(d.mass_t)} · ${d.server || '—'}`)
+        })
+        return deliver(ctx, config, session, {
+          kind: 'delivery',
+          options,
+          text: lines.join('\n'),
+          image: () => deliveryCard(user, slice.items, slice.page, slice.pageCount, slice.total, slice.pageSize, tz),
+          caption: `运输tv · ${user.name || '用户'} (#${id}) 第 ${slice.page}/${slice.pageCount} 页`,
+          buttons: [[
+            btn('查询tv', `查询tv ${id}`, true),
+            btn('刷新', `运输tv ${id} ${slice.page}`),
+            ...(slice.page < slice.pageCount ? [btn('下一页', `运输tv ${id} ${slice.page + 1}`)] : []),
+            btn('菜单tv', '菜单tv'),
+          ]],
+        })
       })
     })
 
   withOutputOptions(ctx.command('封禁tv [userId:string]', '查询公开封禁记录'))
     .action(async ({ session, options }: any, userId?: string) => {
       if (!session) return
-      const target = await resolveTarget(ctx, session, userId)
+      const target = await resolveTargets(ctx, session, userId)
       if (target.error) return target.error
-      const id = target.id!
-      let user: any
-      try {
-        user = await api.getUser(id)
-      } catch (e) {
-        return apiErrorText(e, `没有找到用户 #${id}。`)
-      }
-      return deliver(ctx, config, session, {
-        kind: 'ban',
-        options,
-        text: banText(user, tz),
-        image: () => banCard(user, tz),
-        caption: `封禁tv · ${user.name || '用户'} (#${id})`,
-        buttons: [[
-          btn('查询tv', `查询tv ${id}`, true),
-          btn('刷新', `封禁tv ${id}`),
-          btn('菜单tv', '菜单tv'),
-        ]],
+      if (!target.ids?.length) return
+      return await deliverTargets(session, target.ids, async (id) => {
+        let user: any
+        try {
+          user = await api.getUser(id)
+        } catch (e) {
+          return apiErrorText(e, `没有找到用户 #${id}。`)
+        }
+        return deliver(ctx, config, session, {
+          kind: 'ban',
+          options,
+          text: banText(user, tz),
+          image: () => banCard(user, tz),
+          caption: `封禁tv · ${user.name || '用户'} (#${id})`,
+          buttons: [[
+            btn('查询tv', `查询tv ${id}`, true),
+            btn('刷新', `封禁tv ${id}`),
+            btn('菜单tv', '菜单tv'),
+          ]],
+        })
       })
     })
 }

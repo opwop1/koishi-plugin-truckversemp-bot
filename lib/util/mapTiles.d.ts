@@ -53,6 +53,35 @@ export interface PositionMapView {
         size: number;
     }>;
 }
+export interface TrackMapPlan {
+    zoom: number;
+    width: number;
+    height: number;
+    tileSize: number;
+    totalPx: number;
+    left: number;
+    top: number;
+    x1: number;
+    x2: number;
+    y1: number;
+    y2: number;
+    tiles: MapPlanTile[];
+}
+export interface TrackMapView {
+    zoom: number;
+    width: number;
+    height: number;
+    tiles: Array<{
+        src: string;
+        left: number;
+        top: number;
+        size: number;
+    }>;
+    segments: Array<Array<{
+        x: number;
+        y: number;
+    }>>;
+}
 /** 接受 .../ets/ 或 .../ets/Tiles/{z}/{x}/{y}.png，统一成 .../ets/ */
 export declare function normalizeTileBase(input: string): string;
 /**
@@ -72,3 +101,27 @@ export declare function normalizeTileBase(input: string): string;
  */
 export declare function planPositionMap(info: TileMapInfo, x: number, y: number, headingRad: number, requestedZoom: number, width?: number, height?: number, baseUrl?: string): PositionMapPlan;
 export declare function loadPositionMapView(api: TvApiClient, config: Config, x: number, y: number, headingRad: number): Promise<PositionMapView | null>;
+/**
+ * 为整条行驶轨迹选择缩放级别与裁剪窗口。与定位图共用同一套坐标换算：
+ *   世界 X 增大 = 屏幕向右；世界 Z 增大 = 屏幕向下。
+ * 返回按当前视图换算后的轨迹点，可直接画 SVG 折线。
+ */
+export declare function planTrackMap(info: TileMapInfo, bounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+}, width?: number, height?: number, baseUrl?: string, requestedZoom?: number): TrackMapPlan;
+export declare function projectTrackPoint(plan: TrackMapPlan, x: number, y: number): {
+    x: number;
+    y: number;
+};
+export declare function loadTrackMapView(api: TvApiClient, config: Config, bounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+} | null, segments: Array<Array<{
+    x: number;
+    y: number;
+}>>): Promise<TrackMapView | null>;
