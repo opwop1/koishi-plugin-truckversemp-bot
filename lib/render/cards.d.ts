@@ -5,7 +5,13 @@ export interface MenuSection {
     items: Array<[string, string]>;
 }
 export declare function menuCard(sections: MenuSection[], timeZone: string): string;
-export declare function bindCard(user: UserProfile, boundId: number, state: 'linked' | 'updated' | 'current', timeZone: string): string;
+export interface BindingListEntry {
+    tvUserId: number;
+    tvUserName?: string;
+    isDefault?: boolean;
+}
+export declare function bindCard(user: UserProfile, boundId: number, state: 'linked' | 'updated' | 'current', timeZone: string, bindings?: BindingListEntry[]): string;
+export declare function bindingListCard(rows: BindingListEntry[], timeZone: string): string;
 export declare function playerCard(user: UserProfile, timeZone: string, avatar?: string, badgeIcons?: string[]): string;
 export interface PositionView {
     id: number;

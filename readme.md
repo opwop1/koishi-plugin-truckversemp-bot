@@ -14,7 +14,7 @@
 - 绑定：将当前平台身份绑定到多个 TruckverseMP 用户 ID；查询时可选择序号、多选或 all（单次最多 5 个）
 - 输出：每条查询可配置默认文本 / 图片，也可用 `-i` / `-t` 临时切换
 - 适配：OneBot 直接发送图片；QQ 官方支持 Markdown、快捷按钮和 Markdown 内嵌图片
-- 群聊路由：OneBot 在群里只响应不 @ 或 @ 自己的消息；@ 其他账号的消息交给对应机器人处理
+- 群聊路由：OneBot 在群里响应不 @、@ 自己、@ 普通群友的消息；只 @ 官机时交给 QQ 官方机器人回复
 
 ## 指令
 
@@ -31,6 +31,8 @@
 | `解绑tv [序号\|all]` | 删除某个绑定，或 all 删除全部 |
 
 绑定多个用户 ID 后，发送 `查询tv` 等省略 ID 的指令会列出序号：回复 `1`、`1,3` 选择多个（最多 5 个），回复 `all` 查询前 5 个绑定，回复 `取消` 放弃。也可以直接发送 `查询tv all`。指定用户 ID 时不会询问。
+
+OneBot 群里也可以直接 @ 群友查询对方的绑定，例如 `查询tv @群友`、`定位tv @群友`、`足迹tv @群友`；对方绑定了多个 ID 时同样会列出序号。为防双回，只 @ 官机（QQ 官方机器人）的消息会被 OneBot 侧忽略。官机 ID 会自动从 Koishi 中的 QQ 官方机器人（`/users/@me` 的 `share_url` 里的 `robot_uin`）获取，也可以通过 `onebot.officialBotIds` 手动补充。
 
 ### 玩家
 
@@ -118,6 +120,7 @@
 | `qqOfficial.markdown` | `true` | QQ 官方启用 Markdown |
 | `qqOfficial.buttons` | `true` | QQ 官方启用快捷按钮 |
 | `qqOfficial.inlineImage` | `true` | QQ 官方尝试 Markdown 内嵌图片 |
+| `onebot.officialBotIds` | `["3889004629"]` | OneBot 群聊中视为“官机”的 @ 目标 ID 列表；会自动合并 QQ 官方机器人获取到的机器人 QQ 号，可手动补充 |
 | `output.*` | 逐项配置 | 各指令默认输出 `image` / `text` |
 
 插件只调用 TruckverseMP 与 EDA 数据接口的公开只读接口。

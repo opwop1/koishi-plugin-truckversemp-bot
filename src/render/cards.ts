@@ -41,7 +41,23 @@ export function menuCard(sections: MenuSection[], timeZone: string): string {
   })
 }
 
-export function bindCard(user: UserProfile, boundId: number, state: 'linked' | 'updated' | 'current', timeZone: string): string {
+export interface BindingListEntry {
+  tvUserId: number
+  tvUserName?: string
+  isDefault?: boolean
+}
+
+function bindingListHtml(rows: BindingListEntry[]): string {
+  return rows.map((row, i) => `<div class="list-row"><div class="main"><span class="strong">${row.isDefault ? '★ ' : ''}${i + 1}. ${esc(row.tvUserName || '未知')}</span> <span class="mono muted">#${esc(row.tvUserId)}</span></div><div class="side">${row.isDefault ? '默认绑定' : '绑定'}</div></div>`).join('')
+}
+
+export function bindCard(
+  user: UserProfile,
+  boundId: number,
+  state: 'linked' | 'updated' | 'current',
+  timeZone: string,
+  bindings: BindingListEntry[] = [],
+): string {
   const totals = user.totals || {}
   const vtc = user.vtc
   const body = `
@@ -58,15 +74,41 @@ export function bindCard(user: UserProfile, boundId: number, state: 'linked' | '
     { label: 'Steam', value: user.steam_hidden ? '未公开' : (user.steam_name || '—') },
     { label: '荣誉会员', value: displayHonor(user)?.name || '无' },
   ])}</div>`)}
-  <div class="notice ${state !== 'current' ? 'ok' : ''}">${state === 'updated' ? '已更新绑定。' : state === 'linked' ? '绑定成功。' : '这是当前绑定的账号。'}之后可直接发送「查询tv」「定位tv」等指令，无需重复输入 ID。</div>
+  ${bindings.length ? sectionHtml('我的绑定', bindingListHtml(bindings), `当前共 ${bindings.length} 个绑定 · ★ 为默认`) : ''}
+  <div class="notice ${state !== 'current' ? 'ok' : ''}">${state === 'updated' ? '已更新绑定。' : state === 'linked' ? '绑定成功。' : '这是当前绑定的账号。'}之后可直接发送「查询tv」「定位tv」等指令，无需重复输入 ID；多个绑定时会询问查哪个。</div>
   `
   return renderSheet({
     eyebrow: 'ACCOUNT LINK',
     title: user.name || `用户 #${boundId}`,
-    subtitle: `TruckverseMP 用户 #${boundId}`,
+    subtitle: `TruckverseMP 用户 #${boundId}${bindings.length ? ` · 当前共 ${bindings.length} 个绑定` : ''}`,
     stamp: state === 'updated' ? 'UPDATED' : state === 'current' ? 'BOUND' : 'LINKED',
     stampTone: 'ok',
     record: `LINK ${boundId}`,
+    body,
+    timeZone,
+  })
+}
+
+export function bindingListCard(rows: BindingListEntry[], timeZone: string): string {
+  const total = rows.length
+  const defaultRow = rows.find((row) => row.isDefault) || rows[0]
+  const body = `
+  ${metricsHtml([
+    { value: String(total), label: '绑定总数' },
+    { value: defaultRow ? `#${defaultRow.tvUserId}` : '—', label: '默认绑定 ID' },
+    { value: defaultRow?.tvUserName || '—', label: '默认绑定昵称' },
+    { value: '★', label: '默认标记' },
+  ])}
+  ${sectionHtml('绑定列表', bindingListHtml(rows), `共 ${total} 个 · ★ 为默认绑定`)}
+  <div class="notice">「设为默认tv 序号」切换默认绑定；「解绑tv 序号」删除绑定，「解绑tv all」删除全部。<br>查询时回复序号可多选（如 1,3），回复 all 最多查询前 5 个绑定。</div>
+  `
+  return renderSheet({
+    eyebrow: 'ACCOUNT LINKS',
+    title: '我的绑定',
+    subtitle: `TruckverseMP 绑定列表 · 共 ${total} 个`,
+    stamp: `${total} BOUND`,
+    stampTone: 'ok',
+    record: 'LINKS',
     body,
     timeZone,
   })

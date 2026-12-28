@@ -1,5 +1,7 @@
 import { Schema } from 'koishi'
 
+export const DEFAULT_OFFICIAL_BOT_IDS = ['3889004629']
+
 export const OUTPUT_KEYS = [
   'menu', 'bind', 'query', 'position', 'online', 'find',
   'search', 'footprint', 'mileageRanking',
@@ -66,6 +68,9 @@ export interface Config {
   timezone: string
   showAvatars: boolean
   evmApiBase: string
+  onebot?: {
+    officialBotIds?: string[]
+  }
   map: {
     enabled: boolean
     tileBaseUrl: string
@@ -112,6 +117,11 @@ export const Config: Schema<Config> = Schema.object({
   evmApiBase: Schema.string()
     .default('https://evmapi.cxnnn.cn')
     .description('EDA 第三方数据接口地址（用于足迹、里程排行等 TruckverseMP 历史数据）'),
+  onebot: Schema.object({
+    officialBotIds: Schema.array(Schema.string())
+      .default(DEFAULT_OFFICIAL_BOT_IDS)
+      .description('OneBot 群聊中视为“官机”的 @ 目标 ID 列表；插件会自动从 QQ 官方机器人获取机器人 QQ 号并合并到此处，也可手动补充。只 @ 官机时本插件不响应'),
+  }).description('OneBot 群聊路由'),
   map: Schema.object({
     enabled: Schema.boolean()
       .default(true)

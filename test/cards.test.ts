@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  eventListCard, footprintCard, mileageRankingCard, newsCard, playerCard, rulesCard, vtcListCard,
+  bindCard, bindingListCard, eventListCard, footprintCard, mileageRankingCard, newsCard, playerCard, rulesCard, vtcListCard,
 } from '../src/render/cards'
 import { renderSheet } from '../src/render/html'
 
@@ -113,6 +113,23 @@ test('mileage ranking card highlights target and escapes names', () => {
   assert.ok(html.includes('我的排名'))
   assert.ok(html.includes('第 2 名'))
   assert.ok(!html.includes('<script>a</script>'))
+})
+
+test('bind cards show every binding and the current total', () => {
+  const bindings = [
+    { tvUserId: 21, tvUserName: '玩家一', isDefault: true },
+    { tvUserId: 94, tvUserName: '<script>玩家二</script>', isDefault: false },
+  ]
+  const success = bindCard({ id: 94, name: '玩家二', vtc: null, totals: {} } as any, 94, 'linked', 'Asia/Shanghai', bindings)
+  assert.ok(success.includes('当前共 2 个绑定'))
+  assert.ok(success.includes('玩家一'))
+  assert.ok(success.includes('&lt;script&gt;玩家二&lt;/script&gt;'))
+  const list = bindingListCard(bindings, 'Asia/Shanghai')
+  assert.ok(list.includes('共 2 个'))
+  assert.ok(list.includes('#21'))
+  assert.ok(list.includes('#94'))
+  assert.ok(list.includes('默认绑定'))
+  assert.ok(!list.includes('<script>'))
 })
 
 test('community contributor is only shown for patron users', () => {

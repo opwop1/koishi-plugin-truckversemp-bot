@@ -8,6 +8,7 @@ import {
   clearBindingPicks, pickBindings, registerBindingPicker, parseBindingIndexes,
 } from '../src/util/bindingPicker'
 import { resolveTargets } from '../src/commands/helpers'
+import { discoverOfficialBotIds, shouldIgnoreOneBotMention } from '../src/index'
 
 function makeDb() {
   const rows: any[] = []
@@ -164,8 +165,62 @@ test('resolveTargets handles explicit IDs, all arg and max 5 hint', async () => 
     rows.push({ id: i + 1, platform: 'onebot', userId: '10001', tvUserId: 100 + i, tvUserName: `P${i}`, boundAt: new Date(), isDefault: i === 0 ? 1 : 0 })
   }
   assert.deepEqual((await resolveTargets(ctx, s, '21')).ids, [21])
+  rows.push({ id: 99, platform: 'onebot', userId: '123', tvUserId: 55, tvUserName: '群友', boundAt: new Date(), isDefault: 1 })
+  assert.deepEqual((await resolveTargets(ctx, s, '<at id="123"/>')).ids, [55])
   const all = await resolveTargets(ctx, s, 'all')
   assert.deepEqual(all.ids, [100, 101, 102, 103, 104])
   assert.ok(sent.some((text) => text.includes('共 6 个绑定')))
   clearBindingPicks()
+})
+
+test('OneBot group allows @ ordinary members but ignores @ official bot', () => {
+  const mark = Symbol.for('tvmp.command.owner')
+  const cmd = { name: '查询tv', ctx: { [mark]: true } }
+  const ctx: any = { $commander: { get: (name: string) => name === '查询tv' ? cmd : undefined } }
+  const make = (ids: string[], extra: any = {}) => ({
+    platform: 'onebot', guildId: 'g', selfId: '2366704984',
+    elements: ids.map((id) => ({ type: 'at', attrs: { id } })),
+    onebot: { message: ids.map((id) => ({ type: 'at', data: { qq: id } })) },
+    content: '查询tv', stripped: { content: '查询tv', hasAt: false, appel: false },
+    ...extra,
+  })
+  const official = '3889004629'
+  assert.equal(shouldIgnoreOneBotMention(ctx, make([])), false)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make(['2366704984'])), false)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make(['123456'])), false)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make([official])), true)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make([official, '123456'])), true)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make(['2366704984', '123456'])), false)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make(['2366704984', official])), false)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make([official]), { onebot: { officialBotIds: ['999'] } }), false)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make(['999']), { onebot: { officialBotIds: ['999'] } }), true)
+  assert.equal(shouldIgnoreOneBotMention(ctx, make([], {
+    stripped: { content: '查询tv', hasAt: true, appel: false },
+  })), true)
+})
+
+test('official bot QQ id can be discovered from the Koishi QQ adapter', async () => {
+  const ctx: any = {
+    bots: [{
+      platform: 'qq',
+      guildBot: {
+        internal: {
+          async getMe() {
+            return {
+              id: '4773626178612938983',
+              share_url: 'https://qun.qq.com/qunpro/robot/qunshare?robot_uin=999888777&robot_appid=102078045&biz_type=0',
+            }
+          },
+        },
+      },
+    }],
+  }
+  assert.deepEqual(
+    await discoverOfficialBotIds(ctx, { onebot: { officialBotIds: ['111'] } }),
+    ['111', '999888777'],
+  )
+  assert.deepEqual(
+    await discoverOfficialBotIds({ bots: [] }, { onebot: { officialBotIds: ['111'] } }),
+    ['111'],
+  )
 })

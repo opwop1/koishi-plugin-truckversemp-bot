@@ -1,5 +1,5 @@
 import { Context, Session } from 'koishi'
-import { Config } from './config'
+import { Config, DEFAULT_OFFICIAL_BOT_IDS } from './config'
 import { TvApiClient } from './api/client'
 import { setupBindingModel } from './database'
 import { applyAccount, applyBind } from './commands/account'
@@ -94,26 +94,103 @@ function isOwnCommand(ctx: Context, session: Session): boolean {
 /**
  * OneBot 群里：
  * - @ 自己：允许触发
- * - @ 其他账号：忽略
+ * - @ 普通群友：允许触发（会被指令解析为查询目标）
+ * - 只 @ 官机：忽略，交给 QQ 官方机器人回复
  * - 不 @：允许触发
  * 只作用于本插件注册的指令，不影响其他插件。
  */
-export function shouldIgnoreOneBotMention(ctx: Context, session: Session): boolean {
+export function shouldIgnoreOneBotMention(
+  ctx: Context,
+  session: Session,
+  config?: { onebot?: { officialBotIds?: string[] } },
+): boolean {
   if (session.platform !== ONEBOT_PLATFORM || !session.guildId) return false
   if (!isOwnCommand(ctx, session)) return false
 
   const selfId = String(session.selfId || (session as any).bot?.selfId || '')
   const ids = getMentionIds(session)
-  if (ids.some((id) => id !== selfId)) return true
+  const configured = config?.onebot?.officialBotIds?.length
+    ? config.onebot.officialBotIds
+    : DEFAULT_OFFICIAL_BOT_IDS
+  const officialIds = new Set(configured.map((id) => String(id)))
+  const hasSelf = ids.includes(selfId)
+  const hasOfficial = ids.some((id) => officialIds.has(id))
+  if (hasOfficial && !hasSelf) return true
+  if (ids.some((id) => /^all$/i.test(id))) return true
 
   if (!ids.length) {
     // elements 里没有可读的 at 目标，但 Koishi 仍判定有 @，保守忽略。
     if ((session.stripped as any)?.hasAt) return true
-    // 纯文本形式的前置 @，无法确认是 @ 自己，也按 @ 别人处理。
+    // 纯文本形式的前置 @，无法确认是 @ 自己或普通群友，保守忽略。
     if (hasPlainAt(session)) return true
   }
 
   return false
+}
+
+function parseRobotUin(value: any): string {
+  const text = String(value == null ? '' : value)
+  if (!text) return ''
+  try {
+    const url = new URL(text)
+    const uin = url.searchParams.get('robot_uin')
+    if (uin) return uin
+  } catch {}
+  const match = /[?&]robot_uin=([^&#]+)/i.exec(text)
+  return match ? decodeURIComponent(match[1]) : ''
+}
+
+/**
+ * 从 Koishi 中的 QQ 官方机器人自动获取“官机 QQ 号”（OneBot 消息里的 @ 目标 ID）。
+ * QQBot 适配器的 guildBot.internal.getMe() 返回原始 /users/@me 数据，其中 share_url 带 robot_uin。
+ */
+export async function discoverOfficialBotIds(
+  ctx: Context,
+  config?: { onebot?: { officialBotIds?: string[] } },
+): Promise<string[]> {
+  const ids = new Set<string>()
+  const configured = config?.onebot?.officialBotIds
+  const base = configured?.length ? configured : DEFAULT_OFFICIAL_BOT_IDS
+  for (const id of base) ids.add(String(id))
+
+  const bots = typeof (ctx as any).bots?.forEach === 'function'
+    ? Array.from((ctx as any).bots as any[])
+    : []
+  for (const bot of bots) {
+    if (!bot || bot.platform !== 'qq') continue
+    try {
+      const internal = bot.guildBot?.internal
+      if (!internal || typeof internal.getMe !== 'function') continue
+      const me = await internal.getMe()
+      if (!me) continue
+      if (me.robot_uin) ids.add(String(me.robot_uin))
+      const uin = parseRobotUin(me.share_url)
+      if (uin) ids.add(uin)
+    } catch {
+      // 官方机器人未连接、未拿到 token 或接口暂时失败时保留已有列表
+    }
+  }
+  return [...ids]
+}
+
+function createOfficialBotIdResolver(
+  ctx: Context,
+  config?: { onebot?: { officialBotIds?: string[] } },
+) {
+  let cache: { ids: string[]; expires: number } | null = null
+  let job: Promise<string[]> | null = null
+  return async () => {
+    if (cache && cache.expires > Date.now()) return cache.ids
+    if (job) return job
+    job = discoverOfficialBotIds(ctx, config)
+      .then((ids) => {
+        cache = { ids, expires: Date.now() + 5 * 60_000 }
+        return ids
+      })
+      .catch(() => [...(config?.onebot?.officialBotIds?.length ? config.onebot.officialBotIds : DEFAULT_OFFICIAL_BOT_IDS)])
+      .finally(() => { job = null })
+    return job
+  }
 }
 
 export function apply(ctx: Context, config: Config) {
@@ -134,8 +211,14 @@ export function apply(ctx: Context, config: Config) {
   applyContent(ctx, config, api)
   applyExtended(ctx, config, api)
 
-  ctx.middleware((session, next) => {
-    if (shouldIgnoreOneBotMention(ctx, session)) return
+  const resolveOfficialIds = createOfficialBotIdResolver(ctx, config)
+  ctx.middleware(async (session, next) => {
+    if (session.platform === ONEBOT_PLATFORM) {
+      const officialIds = await resolveOfficialIds()
+      if (shouldIgnoreOneBotMention(ctx, session, { onebot: { officialBotIds: officialIds } })) return
+    } else if (shouldIgnoreOneBotMention(ctx, session, config)) {
+      return
+    }
     return next()
   }, true)
 

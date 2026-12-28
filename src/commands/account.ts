@@ -6,7 +6,8 @@ import {
   removeAllBindings, removeBindingAt, setDefaultBindingAt,
 } from '../database'
 import { displayRole, normalizeId } from '../util/format'
-import { bindCard, menuCard, MenuSection } from '../render/cards'
+import { bindCard, bindingListCard, menuCard, MenuSection } from '../render/cards'
+import type { BindingListEntry } from '../render/cards'
 import { deliver } from '../render/deliver'
 import { apiErrorText, btn, USAGE, withOutputOptions } from './helpers'
 
@@ -116,6 +117,15 @@ function bindingListHint() {
   return '★ 为默认绑定（排行榜等默认使用）；「设为默认tv 序号」切换，「解绑tv 序号」删除。\n查询时回复序号可多选（如 1,3），回复 all 最多查询前 5 个绑定。'
 }
 
+function bindingCardEntries(rows: any[]): BindingListEntry[] {
+  const defaultRow = getDefaultBinding(rows)
+  return rows.map((row) => ({
+    tvUserId: Number(row.tvUserId),
+    tvUserName: row.tvUserName || '未知',
+    isDefault: !!defaultRow && defaultRow.id === row.id,
+  }))
+}
+
 export function applyAccount(ctx: Context, config: Config, _api: TvApiClient) {
   const tz = config.timezone
 
@@ -180,11 +190,15 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
           ]],
         })
       }
+      let rows: any[] = []
+      try {
+        rows = await listBindings(ctx, session)
+      } catch {}
       return deliver(ctx, config, session, {
         kind: 'bind',
         options: options as any,
         text: bindText(user, id, result.total, result.isDefault),
-        image: () => bindCard(user, id, 'linked', tz),
+        image: () => bindCard(user, id, 'linked', tz, bindingCardEntries(rows)),
         caption: `绑定tv · ${user.name || '用户'} (#${id}) · 共 ${result.total} 个绑定`,
         buttons: [[
           btn('查询tv', '查询tv', true),
@@ -202,11 +216,6 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
       const rows = await listBindings(ctx, session)
       if (!rows.length) return USAGE.noBinding
       const binding = getDefaultBinding(rows)!
-      const pseudoUser: any = { id: binding.tvUserId, name: binding.tvUserName, vtc: null }
-      let displayUser: any = pseudoUser
-      try {
-        displayUser = await api.getUser(Number(binding.tvUserId))
-      } catch {}
       const text = [
         `我的 TruckverseMP 绑定（共 ${rows.length} 个）`,
         '━━━━━━━━━━━━━━━━',
@@ -217,7 +226,7 @@ export function applyBind(ctx: Context, config: Config, api: TvApiClient) {
         kind: 'bind',
         options: options as any,
         text,
-        image: () => bindCard(displayUser, Number(binding.tvUserId), 'current', tz),
+        image: () => bindingListCard(bindingCardEntries(rows), tz),
         caption: `我的绑定tv · 共 ${rows.length} 个，默认：${binding.tvUserName || '用户'} (#${binding.tvUserId})`,
         buttons: [[
           btn('查询tv', '查询tv', true),
